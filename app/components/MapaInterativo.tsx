@@ -12,6 +12,7 @@ import {
   Circle,
 } from "react-konva";
 import useImage from "use-image";
+import { createClient } from "@supabase/supabase-js";
 import {
   Trash2,
   Save,
@@ -28,6 +29,11 @@ import {
   Pencil,
   Eye,
 } from "lucide-react";
+
+// Conexão com o Supabase
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 const DESENHOS_SVG = {
   castelo: "M2 22h20V10l-4-4v4h-2V6l-4-4-4 4v4H6V6L2 10v12zm4-2v-4h4v4H6zm8 0v-4h4v4h-4z",
@@ -123,18 +129,52 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
   const [elementoSelecionado, setElementoSelecionado] = useState<ElementoMundo | null>(null);
   const [linhaSelecionada, setLinhaSelecionada] = useState<LinhaConectada | null>(null);
 
+  // Carregar dados iniciais e escutar alterações em tempo real via Supabase
   useEffect(() => {
-    const dadosSalvos = localStorage.getItem("mapa_fantastico_data");
-    if (dadosSalvos) {
-      try {
-        const parsed = JSON.parse(dadosSalvos);
-        if (parsed.elementos) setElementos(parsed.elementos);
-        if (parsed.linhas) setLinhas(parsed.linhas);
-      } catch (e) {
-        console.error(e);
+    async function carregarDadosDoBanco() {
+      const { data, error } = await supabase
+        .from("mapa_estado")
+        .select("*")
+        .eq("id", 1)
+        .single();
+
+      if (data) {
+        if (data.elementos) setElementos(data.elementos);
+        if (data.linhas) setLinhas(data.linhas);
       }
     }
+
+    carregarDadosDoBanco();
+
+    // Escutar alterações em tempo real feitas por você ou pela sua irmã
+    const canal = supabase
+      .channel("mapa-realtime")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "mapa_estado" },
+        (payload: any) => {
+          if (payload.new) {
+            if (payload.new.elementos) setElementos(payload.new.elementos);
+            if (payload.new.linhas) setLinhas(payload.new.linhas);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(canal);
+    };
   }, []);
+
+  // Função centralizada para salvar dados no Supabase e disparar em tempo real
+  const salvarNoSupabase = async (novosElementos: ElementoMundo[], novasLinhas: LinhaConectada[]) => {
+    setElementos(novosElementos);
+    setLinhas(novasLinhas);
+
+    await supabase
+      .from("mapa_estado")
+      .upsert({ id: 1, elementos: novosElementos, linhas: novasLinhas });
+  };
 
   useEffect(() => {
     const handleResize = () => setDimensions({ width: window.innerWidth, height: window.innerHeight });
@@ -178,14 +218,13 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
 
   const finalizarLinha = () => {
     if (linhaEmConstrucao && linhaEmConstrucao.points.length >= 4) {
-      setLinhas((prev) => [...prev, linhaEmConstrucao]);
+      const novasLinhas = [...linhas, linhaEmConstrucao];
+      salvarNoSupabase(elementos, novasLinhas);
     }
     setLinhaEmConstrucao(null);
   };
 
   const abrirApresentacao = () => {
-    const payload = { elementos, linhas };
-    localStorage.setItem("mapa_fantastico_data", JSON.stringify(payload));
     window.open("/apresentacao", "_blank");
   };
 
@@ -229,7 +268,8 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
           lore: "",
         };
 
-        setElementos((prev) => [...prev, novoElemento]);
+        const novosElementos = [...elementos, novoElemento];
+        salvarNoSupabase(novosElementos, linhas);
         setElementoSelecionado(novoElemento);
         setLinhaSelecionada(null);
         setSidebarAberta(true);
@@ -242,23 +282,23 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
 
   const handleLineNodeDragEnd = (linhaId: string, nodeIndex: number, e: any) => {
     const { x, y } = e.target.position();
-    setLinhas((prev) =>
-      prev.map((l) => {
-        if (l.id === linhaId) {
-          const newPoints = [...l.points];
-          newPoints[nodeIndex * 2] = x;
-          newPoints[nodeIndex * 2 + 1] = y;
-          const updatedLine = { ...l, points: newPoints };
-          if (linhaSelecionada?.id === linhaId) setLinhaSelecionada(updatedLine);
-          return updatedLine;
-        }
-        return l;
-      })
-    );
+    const novasLinhas = linhas.map((l) => {
+      if (l.id === linhaId) {
+        const newPoints = [...l.points];
+        newPoints[nodeIndex * 2] = x;
+        newPoints[nodeIndex * 2 + 1] = y;
+        const updatedLine = { ...l, points: newPoints };
+        if (linhaSelecionada?.id === linhaId) setLinhaSelecionada(updatedLine);
+        return updatedLine;
+      }
+      return l;
+    });
+    salvarNoSupabase(elementos, novasLinhas);
   };
 
   const deletarLinha = (id: string) => {
-    setLinhas((prev) => prev.filter((l) => l.id !== id));
+    const novasLinhas = linhas.filter((l) => l.id !== id);
+    salvarNoSupabase(elementos, novasLinhas);
     setLinhaSelecionada(null);
   };
 
@@ -383,7 +423,7 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
           ))}
         </div>
 
-        {/* LISTA DE VIAS & MURALHAS COM OPÇÃO DE EDITAR E EXCLUIR */}
+        {/* LISTA DE VIAS & MURALHAS */}
         {linhas.length > 0 && (
           <div className="bg-[#1c1712] border border-amber-900/40 p-3 rounded-xl mb-4 space-y-2 relative">
             <span className="text-[10px] uppercase font-mono text-amber-500 block border-b border-amber-900/30 pb-1">
@@ -433,7 +473,7 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
           </div>
         )}
 
-        {/* PAINEL DE EDIÇÃO COMPLETO (COM CORES, TAMANHO, ROTAÇÃO E LORE) */}
+        {/* PAINEL DE EDIÇÃO */}
         {(elementoSelecionado || linhaSelecionada) && (
           <div className="bg-[#1c1712] border border-amber-900/60 p-4 rounded-xl space-y-3 animate-fadeIn">
             <div className="flex justify-between items-center border-b border-amber-900/30 pb-2">
@@ -442,7 +482,10 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
               </span>
               <button
                 onClick={() => {
-                  if (elementoSelecionado) setElementos(elementos.filter((e) => e.id !== elementoSelecionado.id));
+                  if (elementoSelecionado) {
+                    const novos = elementos.filter((e) => e.id !== elementoSelecionado.id);
+                    salvarNoSupabase(novos, linhas);
+                  }
                   if (linhaSelecionada) deletarLinha(linhaSelecionada.id);
                   setElementoSelecionado(null);
                   setLinhaSelecionada(null);
@@ -462,19 +505,20 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                 onChange={(e) => {
                   const val = e.target.value;
                   if (elementoSelecionado) {
+                    const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, label: val } : el));
                     setElementoSelecionado({ ...elementoSelecionado, label: val });
-                    setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, label: val } : el)));
+                    salvarNoSupabase(atualizados, linhas);
                   } else if (linhaSelecionada) {
                     const updated = { ...linhaSelecionada, label: val };
                     setLinhaSelecionada(updated);
-                    setLinhas(linhas.map((l) => (l.id === linhaSelecionada.id ? updated : l)));
+                    const novasLinhas = linhas.map((l) => (l.id === linhaSelecionada.id ? updated : l));
+                    salvarNoSupabase(elementos, novasLinhas);
                   }
                 }}
                 className="w-full bg-[#100d0a] border border-amber-900/60 rounded px-2.5 py-1 text-xs text-amber-100 font-serif"
               />
             </div>
 
-            {/* OPÇÕES EXCLUSIVAS PARA ESTRUTURAS INDIVIDUAIS */}
             {elementoSelecionado && (
               <>
                 {/* COR DO TEXTO */}
@@ -494,8 +538,9 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                         key={item.hex}
                         title={item.nome}
                         onClick={() => {
+                          const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, corTexto: item.hex } : el));
                           setElementoSelecionado({ ...elementoSelecionado, corTexto: item.hex });
-                          setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, corTexto: item.hex } : el)));
+                          salvarNoSupabase(atualizados, linhas);
                         }}
                         className={`w-5 h-5 rounded-full border-2 ${
                           elementoSelecionado.corTexto === item.hex ? "border-amber-400 scale-110 shadow-lg" : "border-amber-900/50"
@@ -516,8 +561,9 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                       <button
                         key={c}
                         onClick={() => {
+                          const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, cor: c } : el));
                           setElementoSelecionado({ ...elementoSelecionado, cor: c });
-                          setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, cor: c } : el)));
+                          salvarNoSupabase(atualizados, linhas);
                         }}
                         className={`w-5 h-5 rounded-full border ${
                           elementoSelecionado.cor === c ? "border-amber-400 scale-110" : "border-transparent"
@@ -528,7 +574,7 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                   </div>
                 </div>
 
-                {/* TAMANHO & ROTAÇÃO SLIDERS */}
+                {/* TAMANHO & ROTAÇÃO */}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-[10px] text-amber-400/70 block mb-1 flex items-center gap-1">
@@ -542,8 +588,9 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                       value={elementoSelecionado.escala || 1}
                       onChange={(e) => {
                         const val = parseFloat(e.target.value);
+                        const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, escala: val } : el));
                         setElementoSelecionado({ ...elementoSelecionado, escala: val });
-                        setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, escala: val } : el)));
+                        salvarNoSupabase(atualizados, linhas);
                       }}
                       className="w-full accent-amber-500"
                     />
@@ -561,8 +608,9 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                       value={elementoSelecionado.rotacao || 0}
                       onChange={(e) => {
                         const val = parseInt(e.target.value);
+                        const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, rotacao: val } : el));
                         setElementoSelecionado({ ...elementoSelecionado, rotacao: val });
-                        setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, rotacao: val } : el)));
+                        salvarNoSupabase(atualizados, linhas);
                       }}
                       className="w-full accent-amber-500"
                     />
@@ -571,7 +619,7 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
               </>
             )}
 
-            {/* LORE / HISTÓRIA DO LIVRO */}
+            {/* LORE */}
             <div>
               <label className="text-[10px] text-amber-400/70 block mb-1">Lore / História do Livro:</label>
               <textarea
@@ -581,12 +629,14 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                 onChange={(e) => {
                   const val = e.target.value;
                   if (elementoSelecionado) {
+                    const atualizados = elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, lore: val } : el));
                     setElementoSelecionado({ ...elementoSelecionado, lore: val });
-                    setElementos(elementos.map((el) => (el.id === elementoSelecionado.id ? { ...el, lore: val } : el)));
+                    salvarNoSupabase(atualizados, linhas);
                   } else if (linhaSelecionada) {
                     const updated = { ...linhaSelecionada, lore: val };
                     setLinhaSelecionada(updated);
-                    setLinhas(linhas.map((l) => (l.id === linhaSelecionada.id ? updated : l)));
+                    const novasLinhas = linhas.map((l) => (l.id === linhaSelecionada.id ? updated : l));
+                    salvarNoSupabase(elementos, novasLinhas);
                   }
                 }}
                 className="w-full bg-[#100d0a] border border-amber-900/60 rounded p-2 text-xs text-amber-100 font-serif leading-relaxed resize-none"
@@ -598,8 +648,8 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
         <div className="mt-auto pt-4 border-t border-amber-900/40">
           <button
             onClick={() => {
-              localStorage.setItem("mapa_fantastico_data", JSON.stringify({ elementos, linhas }));
-              alert("Projeto Salvo!");
+              salvarNoSupabase(elementos, linhas);
+              alert("Projeto Sincronizado e Salvo na Nuvem!");
             }}
             className="w-full bg-amber-700 hover:bg-amber-600 text-amber-950 font-semibold py-2 rounded flex items-center justify-center gap-2 text-xs transition-all"
           >
@@ -666,7 +716,6 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                       }
                     }}
                   />
-                  {/* VÉRTICES VERDES ARRASTÁVEIS */}
                   {isSelected &&
                     l.points.map((_, index) => {
                       if (index % 2 === 0) {
@@ -736,7 +785,10 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
                   rotation={el.rotacao || 0}
                   draggable={!modoLuvinha && !carimboAtivo}
                   onDragEnd={(e) => {
-                    setElementos(elementos.map((item) => (item.id === el.id ? { ...item, x: e.target.x(), y: e.target.y() } : item)));
+                    const novos = elementos.map((item) =>
+                      item.id === el.id ? { ...item, x: e.target.x(), y: e.target.y() } : item
+                    );
+                    salvarNoSupabase(novos, linhas);
                   }}
                   onClick={() => {
                     if (!modoLuvinha) {
