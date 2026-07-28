@@ -129,10 +129,10 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
   const [elementoSelecionado, setElementoSelecionado] = useState<ElementoMundo | null>(null);
   const [linhaSelecionada, setLinhaSelecionada] = useState<LinhaConectada | null>(null);
 
-  // Carregar dados iniciais e escutar alterações em tempo real via Supabase
+  // Carregar dados e sincronizar em tempo real com Supabase
   useEffect(() => {
     async function carregarDadosDoBanco() {
-      const { data, error } = await supabase
+      const { data } = await supabase
         .from("mapa_estado")
         .select("*")
         .eq("id", 1)
@@ -146,7 +146,6 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
 
     carregarDadosDoBanco();
 
-    // Escutar alterações em tempo real feitas por você ou pela sua irmã
     const canal = supabase
       .channel("mapa-realtime")
       .on(
@@ -166,7 +165,6 @@ export default function MapaInterativo({ mapaUrl }: { mapaUrl: string }) {
     };
   }, []);
 
-  // Função centralizada para salvar dados no Supabase e disparar em tempo real
   const salvarNoSupabase = async (novosElementos: ElementoMundo[], novasLinhas: LinhaConectada[]) => {
     setElementos(novosElementos);
     setLinhas(novasLinhas);
