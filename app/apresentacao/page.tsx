@@ -1,11 +1,23 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Stage, Layer, Image as KonvaImage, Text, Group, Path, Line } from "react-konva";
+import {
+  Stage,
+  Layer,
+  Image as KonvaImage,
+  Text,
+  Group,
+  Path,
+  Line,
+} from "react-konva";
 import useImage from "use-image";
-import { Volume2, VolumeX, BookOpen, ArrowLeft } from "lucide-react";
+import { createClient } from "@supabase/supabase-js";
 
-const DESENHOS_SVG: Record<string, string> = {
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+const DESENHOS_SVG = {
   castelo: "M2 22h20V10l-4-4v4h-2V6l-4-4-4 4v4H6V6L2 10v12zm4-2v-4h4v4H6zm8 0v-4h4v4h-4z",
   montanha: "M12 2L1 21h22L12 2zm0 4l6.5 11h-13L12 6z",
   floresta: "M12 2L6 10h3l-4 7h5v5h4v-5h5l-4-7h3L12 2z",
@@ -19,35 +31,77 @@ const DESENHOS_SVG: Record<string, string> = {
   estabulo: "M19 12h-2V6a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2v6H5a2 2 0 0 0-2 2v6h18v-6a2 2 0 0 0-2-2zm-8-6h2v6h-2V6zm-2 12v-4h6v4H9z",
   carroagem: "M5 11h14v4H5zm-2 4h18v2H3zm3 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm12 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 6l5-3 5 3v3H7V6z",
   torre_vigia: "M10 2h4v3h-4V2zm-2 3h8v3H8V5zm1 3h6v13H9V8zm2 3h2v3h-2v-3z",
+  trilhos_ico: "M2 4h20v2H2V4zm0 14h20v2H2v-2zm4-12h2v10H6V6zm6 0h2v10h-2V6zm6 0h2v10h-2V6z",
+  muralha_ico: "M2 20h20v2H2v-2zm0-6h20v2H2v-2zm0-6h20v2H2V8zm0-6h4v4H2V2zm8 0h4v4h-4V2zm8 0h4v4h-4V2z",
 };
+
+interface ElementoMundo {
+  id: string;
+  x: number;
+  y: number;
+  tipo: string;
+  label: string;
+  escala?: number;
+  rotacao?: number;
+  cor: string;
+  corTexto?: string;
+}
+
+interface LinhaConectada {
+  id: string;
+  tipo: "trilhos" | "muralha";
+  points: number[];
+  label: string;
+  cor: string;
+}
 
 export default function PaginaApresentacao() {
   const [image] = useImage("/mapa_base.jpg");
   const stageRef = useRef<any>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  const [tocarMusica, setTocarMusica] = useState(false);
-  const [loreAtiva, setLoreAtiva] = useState<{ titulo: string; texto: string } | null>(null);
 
   const [dimensions, setDimensions] = useState({ width: 1200, height: 800 });
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
 
-  const [elementos, setElementos] = useState<any[]>([]);
-  const [linhas, setLinhas] = useState<any[]>([]);
+  const [elementos, setElementos] = useState<ElementoMundo[]>([]);
+  const [linhas, setLinhas] = useState<LinhaConectada[]>([]);
 
   useEffect(() => {
-    const dadosSalvos = localStorage.getItem("mapa_fantastico_data");
-    if (dadosSalvos) {
-      try {
-        const parsed = JSON.parse(dadosSalvos);
-        if (parsed.elementos) setElementos(parsed.elementos);
-        if (parsed.linhas) setLinhas(parsed.linhas);
-      } catch (e) {
-        console.error(e);
+    async function carregarDados() {
+      const { data } = await supabase
+        .from("mapa_estado")
+        .select("*")
+        .eq("id", 1)
+        .single();
+
+      if (data) {
+        if (data.elementos) setElementos(data.elementos);
+        if (data.linhas) setLinhas(data.linhas);
       }
     }
 
+    carregarDados();
+
+    const canal = supabase
+      .channel("apresentacao-realtime")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "mapa_estado" },
+        (payload: any) => {
+          if (payload.new) {
+            if (payload.new.elementos) setElementos(payload.new.elementos);
+            if (payload.new.linhas) setLinhas(payload.new.linhas);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(canal);
+    };
+  }, []);
+
+  useEffect(() => {
     const handleResize = () => setDimensions({ width: window.innerWidth, height: window.innerHeight });
     handleResize();
     window.addEventListener("resize", handleResize);
@@ -67,106 +121,43 @@ export default function PaginaApresentacao() {
     }
   }, [image, dimensions.width, dimensions.height]);
 
-  const handleWheel = (e: any) => {
-    e.evt.preventDefault();
-    const scaleBy = 1.08;
-    const stage = stageRef.current;
-    if (!stage) return;
-
-    const oldScale = stage.scaleX();
-    const pointer = stage.getPointerPosition();
-
-    const mousePointTo = {
-      x: (pointer.x - stage.x()) / oldScale,
-      y: (pointer.y - stage.y()) / oldScale,
-    };
-
-    const newScale = e.evt.deltaY < 0 ? oldScale * scaleBy : oldScale / scaleBy;
-    if (newScale < 0.1 || newScale > 8) return;
-
+  const aplicarZoom = (fator: number) => {
+    const newScale = Math.min(Math.max(scale * fator, 0.2), 6);
     setScale(newScale);
-    setPosition({
-      x: pointer.x - mousePointTo.x * newScale,
-      y: pointer.y - mousePointTo.y * newScale,
-    });
-  };
-
-  const toggleAudio = () => {
-    if (!audioRef.current) return;
-
-    if (tocarMusica) {
-      audioRef.current.pause();
-      setTocarMusica(false);
-    } else {
-      audioRef.current.volume = 0.5; // Volume a 50%
-      audioRef.current
-        .play()
-        .then(() => setTocarMusica(true))
-        .catch((err) => console.error("Erro ao tocar áudio:", err));
-    }
   };
 
   return (
-    <div className="relative w-screen h-screen bg-[#090705] text-amber-100 overflow-hidden font-serif select-none">
-      {/* ELEMENTO DE ÁUDIO APONTANDO PARA O MP3 LOCAL */}
-      <audio ref={audioRef} loop preload="auto" src="/taverna.mp3" />
-
-      {/* BARRA SUPERIOR DE CONTROLES */}
-      <div className="absolute top-4 left-4 right-4 z-30 flex justify-between items-center pointer-events-none">
+    <div className="relative w-screen h-screen bg-[#090705] overflow-hidden select-none">
+      {/* Botões de Zoom no modo Ver Limpo */}
+      <div className="absolute bottom-6 right-6 z-30 flex flex-col gap-2">
         <button
-          onClick={() => window.close()}
-          className="pointer-events-auto bg-[#16120e]/90 border border-amber-900/60 text-amber-400 px-3.5 py-2 rounded-xl shadow-2xl backdrop-blur-md flex items-center gap-2 text-xs font-semibold hover:bg-amber-900/40 transition-all"
+          onClick={() => aplicarZoom(1.25)}
+          className="bg-amber-950/80 border border-amber-600/80 text-amber-200 w-10 h-10 rounded-full font-bold text-lg shadow-xl backdrop-blur-md active:scale-95"
         >
-          <ArrowLeft className="w-4 h-4" /> Voltar ao Editor
+          +
         </button>
-
         <button
-          onClick={toggleAudio}
-          className={`pointer-events-auto px-4 py-2 rounded-xl border backdrop-blur-md shadow-2xl flex items-center gap-2 text-xs font-bold transition-all ${
-            tocarMusica
-              ? "bg-amber-600/50 border-amber-400 text-amber-100 animate-pulse shadow-amber-500/20"
-              : "bg-[#16120e]/90 border-amber-900/60 text-amber-400/80 hover:bg-amber-900/40"
-          }`}
+          onClick={() => aplicarZoom(0.8)}
+          className="bg-amber-950/80 border border-amber-600/80 text-amber-200 w-10 h-10 rounded-full font-bold text-lg shadow-xl backdrop-blur-md active:scale-95"
         >
-          {tocarMusica ? <Volume2 className="w-4 h-4 text-amber-400" /> : <VolumeX className="w-4 h-4 text-amber-600" />}
-          {tocarMusica ? "Música Medieval (Tocando)" : "Tocar Música de Taverna"}
+          -
         </button>
       </div>
 
-      {/* EXIBIÇÃO DA HISTÓRIA AO CLICAR EM UM LOCAL */}
-      {loreAtiva && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 w-11/12 max-w-xl bg-[#16120e]/95 border border-amber-700/80 p-5 rounded-2xl shadow-2xl backdrop-blur-md">
-          <div className="flex justify-between items-center border-b border-amber-900/40 pb-2 mb-2">
-            <h3 className="text-amber-400 font-bold text-sm uppercase flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-amber-500" /> {loreAtiva.titulo}
-            </h3>
-            <button onClick={() => setLoreAtiva(null)} className="text-amber-500/70 hover:text-amber-200 text-xs font-bold">
-              Fechar ✕
-            </button>
-          </div>
-          <p className="text-xs text-amber-100/90 leading-relaxed italic font-serif">
-            {loreAtiva.texto || "Nenhum trecho de história escrito para este local ainda."}
-          </p>
-        </div>
-      )}
-
-      {/* CANVAS NÍTIDO DA APRESENTAÇÃO */}
       <Stage
         width={dimensions.width}
         height={dimensions.height}
         ref={stageRef}
-        onWheel={handleWheel}
-        draggable
+        draggable={true}
         x={position.x}
         y={position.y}
         scaleX={scale}
         scaleY={scale}
-        pixelRatio={typeof window !== "undefined" ? Math.max(window.devicePixelRatio, 2) : 2}
       >
         <Layer>
           {image && <KonvaImage image={image} />}
 
-          {/* TRILHOS E MURALHAS */}
+          {/* Linhas */}
           {linhas.map((l) => (
             <Group key={l.id}>
               <Line
@@ -183,36 +174,34 @@ export default function PaginaApresentacao() {
                 fontFamily="serif"
                 fontStyle="bold"
                 fill="#fbbf24"
-                stroke="#000000"
+                stroke="#000"
                 strokeWidth={1}
-                onClick={() => setLoreAtiva({ titulo: l.label, texto: l.lore || "" })}
               />
             </Group>
           ))}
 
-          {/* ESTRUTURAS */}
+          {/* Elementos */}
           {elementos.map((el) => {
-            const path = DESENHOS_SVG[el.tipo] || DESENHOS_SVG.castelo;
+            const path = (DESENHOS_SVG as any)[el.tipo] || DESENHOS_SVG.castelo;
             return (
               <Group
                 key={el.id}
                 x={el.x}
                 y={el.y}
-                scaleX={el.escala}
-                scaleY={el.escala}
-                rotation={el.rotacao}
-                onClick={() => setLoreAtiva({ titulo: el.label, texto: el.lore || "" })}
+                scaleX={el.escala || 1}
+                scaleY={el.escala || 1}
+                rotation={el.rotacao || 0}
               >
-                <Path data={path} fill={el.cor} stroke="#1c1917" strokeWidth={1} scaleX={1.5} scaleY={1.5} x={0} y={0} />
+                <Path data={path} fill={el.cor} stroke="#1c1917" strokeWidth={1} scaleX={1.5} scaleY={1.5} />
                 <Text
                   text={el.label}
                   fontSize={16}
                   fontFamily="serif"
                   fontStyle="bold"
                   fill={el.corTexto || "#fbbf24"}
-                  stroke="#000000"
+                  stroke="#000"
                   strokeWidth={1.2}
-                  x={28}
+                  x={44}
                   y={8}
                 />
               </Group>
