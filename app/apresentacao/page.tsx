@@ -12,6 +12,7 @@ import {
 } from "react-konva";
 import useImage from "use-image";
 import { createClient } from "@supabase/supabase-js";
+import { ArrowLeft, Volume2, VolumeX, ZoomIn, ZoomOut } from "lucide-react";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -58,6 +59,7 @@ interface LinhaConectada {
 export default function PaginaApresentacao() {
   const [image] = useImage("/mapa_base.jpg");
   const stageRef = useRef<any>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [dimensions, setDimensions] = useState({ width: 1200, height: 800 });
   const [scale, setScale] = useState(1);
@@ -65,6 +67,29 @@ export default function PaginaApresentacao() {
 
   const [elementos, setElementos] = useState<ElementoMundo[]>([]);
   const [linhas, setLinhas] = useState<LinhaConectada[]>([]);
+  const [tocandoAudio, setTocandoAudio] = useState(false);
+
+  // Inicializar o áudio da taverna
+  useEffect(() => {
+    audioRef.current = new Audio("/taverna.mp3");
+    audioRef.current.loop = true;
+
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+    };
+  }, []);
+
+  const toggleAudio = () => {
+    if (!audioRef.current) return;
+    if (tocandoAudio) {
+      audioRef.current.pause();
+      setTocandoAudio(false);
+    } else {
+      audioRef.current.play().then(() => setTocandoAudio(true)).catch(console.error);
+    }
+  };
 
   useEffect(() => {
     async function carregarDados() {
@@ -127,20 +152,45 @@ export default function PaginaApresentacao() {
   };
 
   return (
-    <div className="relative w-screen h-screen bg-[#090705] overflow-hidden select-none">
-      {/* Botões de Zoom no modo Ver Limpo */}
+    <div className="relative w-screen h-screen bg-[#090705] overflow-hidden select-none font-serif">
+      {/* BOTÕES SUPERIORES DE CONTROLE */}
+      <div className="absolute top-4 left-4 z-30 flex items-center gap-3">
+        <button
+          onClick={() => window.close()}
+          className="bg-amber-950/80 border border-amber-600/80 text-amber-200 px-3 py-2 rounded-xl text-xs font-bold shadow-xl backdrop-blur-md flex items-center gap-2 hover:bg-amber-900/60 active:scale-95 transition-all"
+        >
+          <ArrowLeft className="w-4 h-4" /> Voltar para Edição
+        </button>
+
+        <button
+          onClick={toggleAudio}
+          className={`p-2 rounded-xl border text-xs font-bold shadow-xl backdrop-blur-md flex items-center gap-2 active:scale-95 transition-all ${
+            tocandoAudio
+              ? "bg-amber-600/80 border-amber-400 text-amber-950"
+              : "bg-amber-950/80 border-amber-600/80 text-amber-200 hover:bg-amber-900/60"
+          }`}
+          title={tocandoAudio ? "Pausar Som da Taverna" : "Tocar Som da Taverna"}
+        >
+          {tocandoAudio ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          {tocandoAudio ? "Som Ligado" : "Música Ambientação"}
+        </button>
+      </div>
+
+      {/* BOTÕES DE ZOOM */}
       <div className="absolute bottom-6 right-6 z-30 flex flex-col gap-2">
         <button
           onClick={() => aplicarZoom(1.25)}
-          className="bg-amber-950/80 border border-amber-600/80 text-amber-200 w-10 h-10 rounded-full font-bold text-lg shadow-xl backdrop-blur-md active:scale-95"
+          className="bg-amber-950/90 border border-amber-600/80 text-amber-300 w-11 h-11 rounded-full flex items-center justify-center shadow-2xl backdrop-blur-md active:scale-90 transition-all"
+          title="Aproximar Zoom"
         >
-          +
+          <ZoomIn className="w-5 h-5" />
         </button>
         <button
           onClick={() => aplicarZoom(0.8)}
-          className="bg-amber-950/80 border border-amber-600/80 text-amber-200 w-10 h-10 rounded-full font-bold text-lg shadow-xl backdrop-blur-md active:scale-95"
+          className="bg-amber-950/90 border border-amber-600/80 text-amber-300 w-11 h-11 rounded-full flex items-center justify-center shadow-2xl backdrop-blur-md active:scale-90 transition-all"
+          title="Afastar Zoom"
         >
-          -
+          <ZoomOut className="w-5 h-5" />
         </button>
       </div>
 
